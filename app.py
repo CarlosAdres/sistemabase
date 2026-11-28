@@ -29,7 +29,6 @@ from db import (
     eliminar_proyecto,
     eliminar_servicio,
     eliminar_stack,
-    get_db_connection,
     guardar_mensaje_contacto,
     marcar_mensaje_leido,
     obtener_datos_admin,
@@ -39,15 +38,20 @@ from db import (
 app = Flask(__name__)
 app.config.from_object(Config)
 
-# Cookies compatibles entre localhost:5173 (React) y 127.0.0.1:5000 (Flask)
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://carlosadres.github.io",
+]
+extra_origin = os.getenv("FRONTEND_ORIGIN", "").strip()
+if extra_origin and extra_origin not in allowed_origins:
+    allowed_origins.append(extra_origin)
 
 CORS(
     app,
-    resources={r"/*": {"origins": ["http://localhost:5173", "http://127.0.0.1:5173"]}},
+    resources={r"/*": {"origins": allowed_origins}},
     supports_credentials=True,
 )
 
@@ -109,17 +113,6 @@ def _extraer_urls_galeria(src, files_list):
                     urls.append(linea.strip())
 
     return list(dict.fromkeys(urls))
-
-
-def _obtener_ultimo_proyecto_id():
-    conn = get_db_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT CAST(SCOPE_IDENTITY() AS INT)")
-        row = cur.fetchone()
-        return row[0] if row and row[0] else None
-    finally:
-        conn.close()
 
 
 # ==========================================
@@ -407,9 +400,8 @@ def admin_crear_proyecto():
         "destacado": destacado,
         "orden": src.get("orden", 0),
     }
-    crear_proyecto(data)
+    nuevo_id = crear_proyecto(data)
 
-    nuevo_id = _obtener_ultimo_proyecto_id()
     if nuevo_id:
         extras_sin_duplicar = [u for u in urls_galeria if u != imagen_url]
         agregar_imagenes_proyecto(nuevo_id, extras_sin_duplicar)

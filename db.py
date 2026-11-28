@@ -1,14 +1,14 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-import pyodbc
+import psycopg2
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
 
 
 def get_db_connection():
-    return pyodbc.connect(Config.get_connection_string())
+    return psycopg2.connect(Config.get_database_url())
 
 
 def _normalizar_valor(valor):
@@ -36,7 +36,7 @@ def _cargar_imagenes_por_proyecto(cursor):
             ORDER BY orden ASC, id ASC
             """
         )
-    except pyodbc.ProgrammingError:
+    except psycopg2.ProgrammingError:
         return {}
 
     mapa = {}
@@ -66,7 +66,7 @@ def agregar_imagenes_proyecto(proyecto_id, urls):
             cursor.execute(
                 """
                 INSERT INTO proyecto_imagenes (proyecto_id, imagen_url, orden)
-                VALUES (?, ?, ?)
+                VALUES (%s, %s, %s)
                 """,
                 (proyecto_id, url, idx),
             )
@@ -80,7 +80,7 @@ def obtener_datos_pagina_principal():
     try:
         cursor = conn.cursor()
 
-        cursor.execute("SELECT TOP 1 * FROM configuracion_general WHERE id = 1")
+        cursor.execute("SELECT * FROM configuracion_general WHERE id = 1 LIMIT 1")
         config_row = cursor.fetchone()
         config_data = (
             {
@@ -106,7 +106,7 @@ def obtener_datos_pagina_principal():
                 id, titulo, descripcion, categoria,
                 imagen_url, metrica_valor, url_proyecto, url_repositorio
             FROM proyectos
-            WHERE destacado = 1
+            WHERE destacado = TRUE
             ORDER BY orden ASC, id DESC
             """
         )
@@ -154,7 +154,7 @@ def guardar_mensaje_contacto(nombre, email, telefono, tipo_proyecto, mensaje):
             """
             INSERT INTO mensajes_contacto
                 (nombre, email, telefono, tipo_proyecto, mensaje)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (nombre, email, telefono, tipo_proyecto, mensaje),
         )
@@ -168,7 +168,7 @@ def autenticar_admin(email, password):
     try:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT id, nombre, email, password_hash FROM usuarios_admin WHERE email = ?",
+            "SELECT id, nombre, email, password_hash FROM usuarios_admin WHERE email = %s",
             (email.strip().lower(),),
         )
         row = cursor.fetchone()
@@ -189,7 +189,7 @@ def obtener_datos_admin():
     try:
         cursor = conn.cursor()
 
-        cursor.execute("SELECT TOP 1 * FROM configuracion_general WHERE id = 1")
+        cursor.execute("SELECT * FROM configuracion_general WHERE id = 1 LIMIT 1")
         config_row = cursor.fetchone()
         config_data = (
             {
@@ -239,26 +239,26 @@ def actualizar_configuracion_general(data):
             """
             UPDATE configuracion_general
             SET
-                nombre_marca = ?,
-                estado_disponibilidad = ?,
-                disponible = ?,
-                titulo_hero = ?,
-                subtitulo_hero = ?,
-                proyectos_entregados = ?,
-                anos_experiencia = ?,
-                score_pagespeed = ?,
-                whatsapp_numero = ?,
-                whatsapp_mensaje_default = ?,
-                email_contacto = ?,
-                github_url = ?,
-                linkedin_url = ?,
-                actualizado_en = SYSDATETIME()
+                nombre_marca = %s,
+                estado_disponibilidad = %s,
+                disponible = %s,
+                titulo_hero = %s,
+                subtitulo_hero = %s,
+                proyectos_entregados = %s,
+                anos_experiencia = %s,
+                score_pagespeed = %s,
+                whatsapp_numero = %s,
+                whatsapp_mensaje_default = %s,
+                email_contacto = %s,
+                github_url = %s,
+                linkedin_url = %s,
+                actualizado_en = CURRENT_TIMESTAMP
             WHERE id = 1
             """,
             (
                 data["nombre_marca"],
                 data["estado_disponibilidad"],
-                1 if data.get("disponible") else 0,
+                bool(data.get("disponible")),
                 data["titulo_hero"],
                 data["subtitulo_hero"],
                 data["proyectos_entregados"],
@@ -284,8 +284,8 @@ def actualizar_integrante(integrante_id, data):
             cursor.execute(
                 """
                 UPDATE integrantes
-                SET nombre = ?, rol = ?, ubicacion = ?, avatar_url = ?, github_url = ?, linkedin_url = ?
-                WHERE id = ?
+                SET nombre = %s, rol = %s, ubicacion = %s, avatar_url = %s, github_url = %s, linkedin_url = %s
+                WHERE id = %s
                 """,
                 (
                     data["nombre"],
@@ -301,8 +301,8 @@ def actualizar_integrante(integrante_id, data):
             cursor.execute(
                 """
                 UPDATE integrantes
-                SET nombre = ?, rol = ?, ubicacion = ?, github_url = ?, linkedin_url = ?
-                WHERE id = ?
+                SET nombre = %s, rol = %s, ubicacion = %s, github_url = %s, linkedin_url = %s
+                WHERE id = %s
                 """,
                 (
                     data["nombre"],
@@ -326,7 +326,8 @@ def crear_proyecto(data):
             """
             INSERT INTO proyectos
                 (titulo, descripcion, categoria, imagen_url, metrica_valor, url_proyecto, url_repositorio, destacado, orden)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
             """,
             (
                 data["titulo"],
@@ -336,11 +337,13 @@ def crear_proyecto(data):
                 data["metrica_valor"],
                 data["url_proyecto"],
                 data["url_repositorio"],
-                1 if data.get("destacado", True) else 0,
+                bool(data.get("destacado", True)),
                 int(data.get("orden") or 0),
             ),
         )
+        row = cursor.fetchone()
         conn.commit()
+        return row[0] if row else None
     finally:
         conn.close()
 
@@ -354,10 +357,10 @@ def actualizar_proyecto(proyecto_id, data):
                 """
                 UPDATE proyectos
                 SET
-                    titulo = ?, descripcion = ?, categoria = ?, imagen_url = ?,
-                    metrica_valor = ?, url_proyecto = ?, url_repositorio = ?,
-                    destacado = ?, orden = ?
-                WHERE id = ?
+                    titulo = %s, descripcion = %s, categoria = %s, imagen_url = %s,
+                    metrica_valor = %s, url_proyecto = %s, url_repositorio = %s,
+                    destacado = %s, orden = %s
+                WHERE id = %s
                 """,
                 (
                     data["titulo"],
@@ -367,7 +370,7 @@ def actualizar_proyecto(proyecto_id, data):
                     data["metrica_valor"],
                     data["url_proyecto"],
                     data["url_repositorio"],
-                    1 if data.get("destacado", True) else 0,
+                    bool(data.get("destacado", True)),
                     int(data.get("orden") or 0),
                     proyecto_id,
                 ),
@@ -377,10 +380,10 @@ def actualizar_proyecto(proyecto_id, data):
                 """
                 UPDATE proyectos
                 SET
-                    titulo = ?, descripcion = ?, categoria = ?,
-                    metrica_valor = ?, url_proyecto = ?, url_repositorio = ?,
-                    destacado = ?, orden = ?
-                WHERE id = ?
+                    titulo = %s, descripcion = %s, categoria = %s,
+                    metrica_valor = %s, url_proyecto = %s, url_repositorio = %s,
+                    destacado = %s, orden = %s
+                WHERE id = %s
                 """,
                 (
                     data["titulo"],
@@ -389,7 +392,7 @@ def actualizar_proyecto(proyecto_id, data):
                     data["metrica_valor"],
                     data["url_proyecto"],
                     data["url_repositorio"],
-                    1 if data.get("destacado", True) else 0,
+                    bool(data.get("destacado", True)),
                     int(data.get("orden") or 0),
                     proyecto_id,
                 ),
@@ -403,7 +406,7 @@ def eliminar_proyecto(proyecto_id):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM proyectos WHERE id = ?", (proyecto_id,))
+        cursor.execute("DELETE FROM proyectos WHERE id = %s", (proyecto_id,))
         conn.commit()
     finally:
         conn.close()
@@ -416,7 +419,7 @@ def crear_servicio(data):
         cursor.execute(
             """
             INSERT INTO servicios (titulo, descripcion, precio_desde, icono_nombre, orden)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (
                 data["titulo"],
@@ -438,8 +441,8 @@ def actualizar_servicio(servicio_id, data):
         cursor.execute(
             """
             UPDATE servicios
-            SET titulo = ?, descripcion = ?, precio_desde = ?, icono_nombre = ?
-            WHERE id = ?
+            SET titulo = %s, descripcion = %s, precio_desde = %s, icono_nombre = %s
+            WHERE id = %s
             """,
             (
                 data["titulo"],
@@ -458,7 +461,7 @@ def eliminar_servicio(servicio_id):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM servicios WHERE id = ?", (servicio_id,))
+        cursor.execute("DELETE FROM servicios WHERE id = %s", (servicio_id,))
         conn.commit()
     finally:
         conn.close()
@@ -471,7 +474,7 @@ def crear_stack(data):
         cursor.execute(
             """
             INSERT INTO stack_tecnologico (nombre, icono_url, orden)
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
             """,
             (
                 data["nombre"],
@@ -488,7 +491,7 @@ def eliminar_stack(stack_id):
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM stack_tecnologico WHERE id = ?", (stack_id,))
+        cursor.execute("DELETE FROM stack_tecnologico WHERE id = %s", (stack_id,))
         conn.commit()
     finally:
         conn.close()
@@ -499,7 +502,7 @@ def marcar_mensaje_leido(mensaje_id):
     try:
         cursor = conn.cursor()
         cursor.execute(
-            "UPDATE mensajes_contacto SET leido = 1 WHERE id = ?", (mensaje_id,)
+            "UPDATE mensajes_contacto SET leido = TRUE WHERE id = %s", (mensaje_id,)
         )
         conn.commit()
     finally:
@@ -512,7 +515,7 @@ def crear_admin(nombre, email, password):
     try:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT id FROM usuarios_admin WHERE email = ?",
+            "SELECT id FROM usuarios_admin WHERE email = %s",
             (email_limpio,),
         )
         if cursor.fetchone():
@@ -522,14 +525,14 @@ def crear_admin(nombre, email, password):
         cursor.execute(
             """
             INSERT INTO usuarios_admin (nombre, email, password_hash)
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
             """,
             (nombre.strip(), email_limpio, password_hash),
         )
         conn.commit()
 
         cursor.execute(
-            "SELECT id, nombre, email FROM usuarios_admin WHERE email = ?",
+            "SELECT id, nombre, email FROM usuarios_admin WHERE email = %s",
             (email_limpio,),
         )
         row = cursor.fetchone()

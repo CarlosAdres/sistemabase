@@ -36,6 +36,9 @@ jobs:
       - name: Compilar proyecto
         run: npm run build
 
+      - name: Usar index.html como 404.html (rutas de la SPA)
+        run: cp dist/index.html dist/404.html
+
       - name: Subir artefacto de Pages
         uses: actions/upload-pages-artifact@v3
         with:

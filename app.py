@@ -120,6 +120,36 @@ def _texto(src, campo, maximo=500):
     return valor
 
 
+_DRIVE_ID = re.compile(
+    r"(?:drive\.google\.com/(?:file/d/|open\?id=|uc\?(?:[^#\s]*&)?id=|thumbnail\?(?:[^#\s]*&)?id=)"
+    r"|docs\.google\.com/uc\?(?:[^#\s]*&)?id=)([A-Za-z0-9_-]{10,})"
+)
+
+
+def normalizar_url_imagen(url):
+    """
+    Acepta una URL de imagen. Los enlaces de Google Drive (/file/d/ID/view, open?id=,
+    uc?id=) se convierten a un enlace directo que sí se puede mostrar en <img>.
+    El archivo de Drive debe estar compartido como «Cualquier persona con el enlace».
+    """
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if "drive.google.com/drive/folders" in url:
+        raise ErrorValidacion(
+            "Ese enlace es de una carpeta de Drive. Comparte cada imagen "
+            "(clic derecho → Compartir → Cualquier persona con el enlace) y copia su enlace."
+        )
+    m = _DRIVE_ID.search(url)
+    if m:
+        return f"https://lh3.googleusercontent.com/d/{m.group(1)}"
+    if not (re.match(r"^https?://", url, re.IGNORECASE) or url.startswith("/")):
+        raise ErrorValidacion("Las imágenes deben ser un enlace que empiece con http:// o https://")
+    if len(url) > 1000:
+        raise ErrorValidacion("El enlace de la imagen es demasiado largo.")
+    return url
+
+
 def _url_opcional(src, campo):
     """Solo se aceptan enlaces http(s) (evita javascript:, data:, etc.)."""
     valor = _texto(src, campo, 500)
@@ -227,21 +257,19 @@ def _extraer_urls_galeria(src, files_list):
             urls.append(guardada)
 
     raw_extra = src.get("imagenes_extra")
+    items = []
     if isinstance(raw_extra, list):
-        for item in raw_extra:
-            if item and str(item).strip():
-                urls.append(str(item).strip())
+        items = raw_extra
     elif isinstance(raw_extra, str) and raw_extra.strip():
         try:
             parsed = json.loads(raw_extra)
-            if isinstance(parsed, list):
-                for item in parsed:
-                    if item and str(item).strip():
-                        urls.append(str(item).strip())
+            items = parsed if isinstance(parsed, list) else []
         except Exception:
-            for linea in raw_extra.splitlines():
-                if linea.strip():
-                    urls.append(linea.strip())
+            # Una URL por línea (o separadas por espacios/comas)
+            items = re.split(r"[\s,]+", raw_extra)
+    for item in items:
+        if item and str(item).strip():
+            urls.append(normalizar_url_imagen(str(item)))
 
     return list(dict.fromkeys(urls))
 
@@ -545,7 +573,7 @@ def _datos_integrante(src, avatar_url):
 def _avatar_desde_request(src):
     avatar_url = guardar_imagen_subida(request.files.get("avatar"))
     if not avatar_url and src.get("avatar_url"):
-        avatar_url = str(src.get("avatar_url")).strip()
+        avatar_url = normalizar_url_imagen(str(src.get("avatar_url")))
     return avatar_url
 
 
@@ -608,7 +636,7 @@ def admin_crear_proyecto():
 
     imagen_url = (
         imagen_principal_subida
-        or str(src.get("imagen_url", "")).strip()
+        or normalizar_url_imagen(src.get("imagen_url"))
         or (urls_galeria[0] if urls_galeria else "")
     )
     if not imagen_url:
@@ -634,7 +662,7 @@ def admin_editar_proyecto(proyecto_id):
 
     imagen_url = (
         imagen_subida
-        or str(src.get("imagen_url", "")).strip()
+        or normalizar_url_imagen(src.get("imagen_url"))
         or (urls_galeria[0] if urls_galeria else None)
     )
 

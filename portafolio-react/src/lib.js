@@ -38,7 +38,17 @@ export const DEMO = {
 
 export const grads = ['#2f5bff,#12b48f', '#12b48f,#2f5bff', '#7a4dff,#2f5bff', '#e8590c,#f0a500']
 export const U = (u) => (/^https?:\/\//i.test(u || '') ? u : '')
-export const IM = (u) => (!u ? '' : /^(https?:|data:|blob:)/i.test(u) ? u : API + (u[0] === '/' ? '' : '/') + u)
+const DRIVE_RE =
+  /(?:drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:[^#\s]*&)?id=|thumbnail\?(?:[^#\s]*&)?id=)|docs\.google\.com\/uc\?(?:[^#\s]*&)?id=)([\w-]{10,})/
+
+// Convierte enlaces de Google Drive a un enlace directo de imagen.
+const driveDirecto = (u) => {
+  const m = DRIVE_RE.exec(u)
+  return m ? `https://lh3.googleusercontent.com/d/${m[1]}` : u
+}
+
+export const IM = (u) =>
+  !u ? '' : /^(https?:|data:|blob:)/i.test(u) ? driveDirecto(u) : API + (u[0] === '/' ? '' : '/') + u
 export const ini = (n) =>
   String(n)
     .split(' ')

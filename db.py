@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -6,9 +7,25 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
 
+CAMPOS_NUMERICOS_CONFIG = ("proyectos_entregados", "anos_experiencia", "score_pagespeed")
+
 
 def get_db_connection():
-    return psycopg2.connect(Config.get_database_url())
+    return psycopg2.connect(Config.get_database_url(), connect_timeout=10)
+
+
+@contextmanager
+def _conn():
+    """Abre una conexión, hace commit si todo sale bien y siempre la cierra."""
+    conn = get_db_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _normalizar_valor(valor):
@@ -27,6 +44,18 @@ def rows_to_dicts(cursor):
     ]
 
 
+def _row_to_dict(cursor, row):
+    if not row:
+        return {}
+    columns = [col[0] for col in cursor.description]
+    return {col: _normalizar_valor(val) for col, val in zip(columns, row)}
+
+
+# ------------------------------------------------------------------
+# Imágenes
+# ------------------------------------------------------------------
+
+
 def _cargar_imagenes_por_proyecto(cursor):
     try:
         cursor.execute(
@@ -37,12 +66,13 @@ def _cargar_imagenes_por_proyecto(cursor):
             """
         )
     except psycopg2.ProgrammingError:
+        # Si la tabla no existe, hay que limpiar la transacción abortada.
+        cursor.connection.rollback()
         return {}
 
     mapa = {}
     for row in rows_to_dicts(cursor):
-        pid = row["proyecto_id"]
-        mapa.setdefault(pid, []).append(row["imagen_url"])
+        mapa.setdefault(row["proyecto_id"], []).append(row["imagen_url"])
     return mapa
 
 
@@ -55,41 +85,131 @@ def _adjuntar_imagenes(cursor, proyectos):
     return proyectos
 
 
+def url_en_uso(url):
+    """True si alguna fila de la BD todavía referencia esta imagen."""
+    if not url:
+        return False
+    with _conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM proyectos WHERE imagen_url = %s)
+              + (SELECT COUNT(*) FROM proyecto_imagenes WHERE imagen_url = %s)
+              + (SELECT COUNT(*) FROM integrantes WHERE avatar_url = %s)
+            """,
+            (url, url, url),
+        )
+        return cur.fetchone()[0] > 0
+
+
 def agregar_imagenes_proyecto(proyecto_id, urls):
+    """Agrega imágenes a la galería sin duplicar las que ya existen."""
     limpias = [u.strip() for u in (urls or []) if u and str(u).strip()]
     if not limpias:
         return
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        for idx, url in enumerate(limpias):
-            cursor.execute(
+    with _conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT imagen_url FROM proyectos WHERE id = %s", (proyecto_id,))
+        fila = cur.fetchone()
+        existentes = {fila[0]} if fila and fila[0] else set()
+        cur.execute(
+            "SELECT imagen_url, orden FROM proyecto_imagenes WHERE proyecto_id = %s",
+            (proyecto_id,),
+        )
+        max_orden = -1
+        for url, orden in cur.fetchall():
+            existentes.add(url)
+            max_orden = max(max_orden, orden or 0)
+
+        for url in dict.fromkeys(limpias):
+            if url in existentes:
+                continue
+            max_orden += 1
+            cur.execute(
                 """
                 INSERT INTO proyecto_imagenes (proyecto_id, imagen_url, orden)
                 VALUES (%s, %s, %s)
                 """,
-                (proyecto_id, url, idx),
+                (proyecto_id, url, max_orden),
             )
-        conn.commit()
-    finally:
-        conn.close()
+
+
+def quitar_imagen_proyecto(proyecto_id, url):
+    """
+    Quita una imagen de un proyecto (principal o de galería).
+    Devuelve (ok, error). Si es la principal, promueve la siguiente de la galería.
+    """
+    with _conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT imagen_url FROM proyectos WHERE id = %s", (proyecto_id,))
+        fila = cur.fetchone()
+        if not fila:
+            return False, "Proyecto no encontrado."
+        principal = fila[0]
+
+        if url == principal:
+            cur.execute(
+                """
+                SELECT id, imagen_url FROM proyecto_imagenes
+                WHERE proyecto_id = %s AND imagen_url <> %s
+                ORDER BY orden ASC, id ASC LIMIT 1
+                """,
+                (proyecto_id, url),
+            )
+            siguiente = cur.fetchone()
+            if not siguiente:
+                return False, "No puedes quitar la única imagen del proyecto."
+            cur.execute(
+                "UPDATE proyectos SET imagen_url = %s WHERE id = %s",
+                (siguiente[1], proyecto_id),
+            )
+
+        cur.execute(
+            "DELETE FROM proyecto_imagenes WHERE proyecto_id = %s AND imagen_url = %s",
+            (proyecto_id, url),
+        )
+    return True, None
+
+
+# ------------------------------------------------------------------
+# Lectura pública
+# ------------------------------------------------------------------
+
+
+def _proyectos_publicos(cursor):
+    cursor.execute(
+        """
+        SELECT
+            id, titulo, descripcion, categoria,
+            imagen_url, metrica_valor, url_proyecto, url_repositorio
+        FROM proyectos
+        WHERE destacado = TRUE
+        ORDER BY orden ASC, id DESC
+        """
+    )
+    return _adjuntar_imagenes(cursor, rows_to_dicts(cursor))
+
+
+def obtener_proyectos_publicos():
+    with _conn() as conn:
+        return _proyectos_publicos(conn.cursor())
+
+
+def obtener_whatsapp_numero():
+    with _conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT whatsapp_numero FROM configuracion_general WHERE id = 1")
+        fila = cur.fetchone()
+        return (fila[0] or "").strip() if fila else ""
 
 
 def obtener_datos_pagina_principal():
-    conn = get_db_connection()
-    try:
+    with _conn() as conn:
         cursor = conn.cursor()
 
         cursor.execute("SELECT * FROM configuracion_general WHERE id = 1 LIMIT 1")
-        config_row = cursor.fetchone()
-        config_data = (
-            {
-                col: _normalizar_valor(val)
-                for col, val in zip([c[0] for c in cursor.description], config_row)
-            }
-            if config_row
-            else {}
-        )
+        config_data = _row_to_dict(cursor, cursor.fetchone())
 
         cursor.execute(
             """
@@ -100,17 +220,7 @@ def obtener_datos_pagina_principal():
         )
         integrantes = rows_to_dicts(cursor)
 
-        cursor.execute(
-            """
-            SELECT
-                id, titulo, descripcion, categoria,
-                imagen_url, metrica_valor, url_proyecto, url_repositorio
-            FROM proyectos
-            WHERE destacado = TRUE
-            ORDER BY orden ASC, id DESC
-            """
-        )
-        proyectos = _adjuntar_imagenes(cursor, rows_to_dicts(cursor))
+        proyectos = _proyectos_publicos(cursor)
 
         categorias = sorted(
             {p["categoria"].strip() for p in proyectos if p.get("categoria")}
@@ -134,6 +244,9 @@ def obtener_datos_pagina_principal():
         )
         stack = rows_to_dicts(cursor)
 
+        # La config pública no debe exponer campos internos innecesarios.
+        config_data.pop("actualizado_en", None)
+
         return {
             "config": config_data,
             "integrantes": integrantes,
@@ -142,15 +255,11 @@ def obtener_datos_pagina_principal():
             "servicios": servicios,
             "stack": stack,
         }
-    finally:
-        conn.close()
 
 
 def guardar_mensaje_contacto(nombre, email, telefono, tipo_proyecto, mensaje):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
+    with _conn() as conn:
+        conn.cursor().execute(
             """
             INSERT INTO mensajes_contacto
                 (nombre, email, telefono, tipo_proyecto, mensaje)
@@ -158,47 +267,64 @@ def guardar_mensaje_contacto(nombre, email, telefono, tipo_proyecto, mensaje):
             """,
             (nombre, email, telefono, tipo_proyecto, mensaje),
         )
-        conn.commit()
-    finally:
-        conn.close()
+
+
+# ------------------------------------------------------------------
+# Administradores
+# ------------------------------------------------------------------
 
 
 def autenticar_admin(email, password):
-    conn = get_db_connection()
-    try:
+    with _conn() as conn:
         cursor = conn.cursor()
         cursor.execute(
             "SELECT id, nombre, email, password_hash FROM usuarios_admin WHERE email = %s",
             (email.strip().lower(),),
         )
-        row = cursor.fetchone()
-        if not row:
+        user = _row_to_dict(cursor, cursor.fetchone())
+        if not user:
+            # Hash falso para que el tiempo de respuesta no delate si el correo existe.
+            check_password_hash(
+                "pbkdf2:sha256:600000$x$0000000000000000000000000000000000000000000000000000000000000000",
+                password,
+            )
             return None
-        columns = [col[0] for col in cursor.description]
-        user = {col: _normalizar_valor(val) for col, val in zip(columns, row)}
         if check_password_hash(user["password_hash"], password):
             user.pop("password_hash", None)
             return user
         return None
-    finally:
-        conn.close()
+
+
+def crear_admin(nombre, email, password):
+    email_limpio = email.strip().lower()
+    password_hash = generate_password_hash(password)
+    try:
+        with _conn() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO usuarios_admin (nombre, email, password_hash)
+                VALUES (%s, %s, %s)
+                RETURNING id, nombre, email
+                """,
+                (nombre.strip(), email_limpio, password_hash),
+            )
+            return _row_to_dict(cursor, cursor.fetchone()), None
+    except psycopg2.errors.UniqueViolation:
+        return None, "Ese correo ya está registrado."
+
+
+# ------------------------------------------------------------------
+# Panel admin: lectura
+# ------------------------------------------------------------------
 
 
 def obtener_datos_admin():
-    conn = get_db_connection()
-    try:
+    with _conn() as conn:
         cursor = conn.cursor()
 
         cursor.execute("SELECT * FROM configuracion_general WHERE id = 1 LIMIT 1")
-        config_row = cursor.fetchone()
-        config_data = (
-            {
-                col: _normalizar_valor(val)
-                for col, val in zip([c[0] for c in cursor.description], config_row)
-            }
-            if config_row
-            else {}
-        )
+        config_data = _row_to_dict(cursor, cursor.fetchone())
 
         cursor.execute("SELECT * FROM integrantes ORDER BY orden ASC, id ASC")
         integrantes = rows_to_dicts(cursor)
@@ -227,100 +353,109 @@ def obtener_datos_admin():
             "stack": stack,
             "mensajes": mensajes,
         }
-    finally:
-        conn.close()
+
+
+# ------------------------------------------------------------------
+# Panel admin: escritura
+# ------------------------------------------------------------------
 
 
 def actualizar_configuracion_general(data):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            UPDATE configuracion_general
-            SET
-                nombre_marca = %s,
-                estado_disponibilidad = %s,
-                disponible = %s,
-                titulo_hero = %s,
-                subtitulo_hero = %s,
-                proyectos_entregados = %s,
-                anos_experiencia = %s,
-                score_pagespeed = %s,
-                whatsapp_numero = %s,
-                whatsapp_mensaje_default = %s,
-                email_contacto = %s,
-                github_url = %s,
-                linkedin_url = %s,
-                actualizado_en = CURRENT_TIMESTAMP
-            WHERE id = 1
-            """,
-            (
-                data["nombre_marca"],
-                data["estado_disponibilidad"],
-                bool(data.get("disponible")),
-                data["titulo_hero"],
-                data["subtitulo_hero"],
-                data["proyectos_entregados"],
-                data["anos_experiencia"],
-                data["score_pagespeed"],
-                data["whatsapp_numero"],
-                data["whatsapp_mensaje_default"],
-                data["email_contacto"],
-                data["github_url"],
-                data["linkedin_url"],
-            ),
+    columnas = [
+        "nombre_marca",
+        "estado_disponibilidad",
+        "disponible",
+        "titulo_hero",
+        "subtitulo_hero",
+        "proyectos_entregados",
+        "anos_experiencia",
+        "score_pagespeed",
+        "whatsapp_numero",
+        "whatsapp_mensaje_default",
+        "email_contacto",
+        "github_url",
+        "linkedin_url",
+    ]
+    sets, valores = [], []
+    for col in columnas:
+        valor = data.get(col)
+        # Un campo numérico vacío no se toca (evita error al castear '' a entero).
+        if col in CAMPOS_NUMERICOS_CONFIG and valor in ("", None):
+            continue
+        sets.append(f"{col} = %s")
+        valores.append(bool(valor) if col == "disponible" else valor)
+    sets.append("actualizado_en = CURRENT_TIMESTAMP")
+
+    with _conn() as conn:
+        conn.cursor().execute(
+            f"UPDATE configuracion_general SET {', '.join(sets)} WHERE id = 1", valores
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def actualizar_integrante(integrante_id, data):
-    conn = get_db_connection()
-    try:
+    """Devuelve el avatar anterior si fue reemplazado (para borrar el archivo)."""
+    with _conn() as conn:
         cursor = conn.cursor()
+        cursor.execute("SELECT avatar_url FROM integrantes WHERE id = %s", (integrante_id,))
+        fila = cursor.fetchone()
+        if not fila:
+            return None, False
+        anterior = fila[0]
+
+        sets = ["nombre = %s", "rol = %s", "ubicacion = %s", "github_url = %s", "linkedin_url = %s"]
+        valores = [
+            data["nombre"],
+            data["rol"],
+            data["ubicacion"],
+            data["github_url"],
+            data["linkedin_url"],
+        ]
         if data.get("avatar_url"):
-            cursor.execute(
-                """
-                UPDATE integrantes
-                SET nombre = %s, rol = %s, ubicacion = %s, avatar_url = %s, github_url = %s, linkedin_url = %s
-                WHERE id = %s
-                """,
-                (
-                    data["nombre"],
-                    data["rol"],
-                    data["ubicacion"],
-                    data["avatar_url"],
-                    data["github_url"],
-                    data["linkedin_url"],
-                    integrante_id,
-                ),
-            )
-        else:
-            cursor.execute(
-                """
-                UPDATE integrantes
-                SET nombre = %s, rol = %s, ubicacion = %s, github_url = %s, linkedin_url = %s
-                WHERE id = %s
-                """,
-                (
-                    data["nombre"],
-                    data["rol"],
-                    data["ubicacion"],
-                    data["github_url"],
-                    data["linkedin_url"],
-                    integrante_id,
-                ),
-            )
-        conn.commit()
-    finally:
-        conn.close()
+            sets.append("avatar_url = %s")
+            valores.append(data["avatar_url"])
+        if data.get("orden") is not None:
+            sets.append("orden = %s")
+            valores.append(data["orden"])
+        valores.append(integrante_id)
+        cursor.execute(f"UPDATE integrantes SET {', '.join(sets)} WHERE id = %s", valores)
+
+    reemplazado = data.get("avatar_url") and anterior and anterior != data["avatar_url"]
+    return (anterior if reemplazado else None), True
+
+
+def crear_integrante(data):
+    with _conn() as conn:
+        conn.cursor().execute(
+            """
+            INSERT INTO integrantes
+                (nombre, rol, ubicacion, avatar_url, github_url, linkedin_url, orden)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                data["nombre"],
+                data["rol"],
+                data["ubicacion"],
+                data.get("avatar_url") or None,
+                data.get("github_url") or None,
+                data.get("linkedin_url") or None,
+                data.get("orden") or 0,
+            ),
+        )
+
+
+def eliminar_integrante(integrante_id):
+    """Devuelve (existia, avatar_url)."""
+    with _conn() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM integrantes WHERE id = %s RETURNING avatar_url", (integrante_id,)
+        )
+        fila = cursor.fetchone()
+        return (fila is not None), (fila[0] if fila else None)
 
 
 def crear_proyecto(data):
-    conn = get_db_connection()
-    try:
+    with _conn() as conn:
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -338,85 +473,72 @@ def crear_proyecto(data):
                 data["url_proyecto"],
                 data["url_repositorio"],
                 bool(data.get("destacado", True)),
-                int(data.get("orden") or 0),
+                data.get("orden") or 0,
             ),
         )
         row = cursor.fetchone()
-        conn.commit()
         return row[0] if row else None
-    finally:
-        conn.close()
 
 
 def actualizar_proyecto(proyecto_id, data):
-    conn = get_db_connection()
-    try:
+    """Devuelve (existia, imagen_principal_anterior_si_fue_reemplazada)."""
+    with _conn() as conn:
         cursor = conn.cursor()
+        cursor.execute("SELECT imagen_url FROM proyectos WHERE id = %s", (proyecto_id,))
+        fila = cursor.fetchone()
+        if not fila:
+            return False, None
+        anterior = fila[0]
+
+        sets = [
+            "titulo = %s",
+            "descripcion = %s",
+            "categoria = %s",
+            "metrica_valor = %s",
+            "url_proyecto = %s",
+            "url_repositorio = %s",
+            "destacado = %s",
+            "orden = %s",
+        ]
+        valores = [
+            data["titulo"],
+            data["descripcion"],
+            data["categoria"],
+            data["metrica_valor"],
+            data["url_proyecto"],
+            data["url_repositorio"],
+            bool(data.get("destacado", True)),
+            data.get("orden") or 0,
+        ]
         if data.get("imagen_url"):
-            cursor.execute(
-                """
-                UPDATE proyectos
-                SET
-                    titulo = %s, descripcion = %s, categoria = %s, imagen_url = %s,
-                    metrica_valor = %s, url_proyecto = %s, url_repositorio = %s,
-                    destacado = %s, orden = %s
-                WHERE id = %s
-                """,
-                (
-                    data["titulo"],
-                    data["descripcion"],
-                    data["categoria"],
-                    data["imagen_url"],
-                    data["metrica_valor"],
-                    data["url_proyecto"],
-                    data["url_repositorio"],
-                    bool(data.get("destacado", True)),
-                    int(data.get("orden") or 0),
-                    proyecto_id,
-                ),
-            )
-        else:
-            cursor.execute(
-                """
-                UPDATE proyectos
-                SET
-                    titulo = %s, descripcion = %s, categoria = %s,
-                    metrica_valor = %s, url_proyecto = %s, url_repositorio = %s,
-                    destacado = %s, orden = %s
-                WHERE id = %s
-                """,
-                (
-                    data["titulo"],
-                    data["descripcion"],
-                    data["categoria"],
-                    data["metrica_valor"],
-                    data["url_proyecto"],
-                    data["url_repositorio"],
-                    bool(data.get("destacado", True)),
-                    int(data.get("orden") or 0),
-                    proyecto_id,
-                ),
-            )
-        conn.commit()
-    finally:
-        conn.close()
+            sets.append("imagen_url = %s")
+            valores.append(data["imagen_url"])
+        valores.append(proyecto_id)
+        cursor.execute(f"UPDATE proyectos SET {', '.join(sets)} WHERE id = %s", valores)
+
+    reemplazada = data.get("imagen_url") and anterior and anterior != data["imagen_url"]
+    return True, (anterior if reemplazada else None)
 
 
 def eliminar_proyecto(proyecto_id):
-    conn = get_db_connection()
-    try:
+    """Devuelve la lista de URLs de imágenes que tenía el proyecto."""
+    with _conn() as conn:
         cursor = conn.cursor()
+        cursor.execute("SELECT imagen_url FROM proyectos WHERE id = %s", (proyecto_id,))
+        fila = cursor.fetchone()
+        urls = [fila[0]] if fila and fila[0] else []
+        cursor.execute(
+            "DELETE FROM proyecto_imagenes WHERE proyecto_id = %s RETURNING imagen_url",
+            (proyecto_id,),
+        )
+        urls += [r[0] for r in cursor.fetchall()]
         cursor.execute("DELETE FROM proyectos WHERE id = %s", (proyecto_id,))
-        conn.commit()
-    finally:
-        conn.close()
+    return list(dict.fromkeys(urls))
 
 
 def crear_servicio(data):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
+    with _conn() as conn:
+        conn.cursor().execute(
             """
             INSERT INTO servicios (titulo, descripcion, precio_desde, icono_nombre, orden)
             VALUES (%s, %s, %s, %s, %s)
@@ -426,141 +548,52 @@ def crear_servicio(data):
                 data["descripcion"],
                 data["precio_desde"],
                 data["icono_nombre"],
-                int(data.get("orden") or 0),
+                data.get("orden") or 0,
             ),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def actualizar_servicio(servicio_id, data):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            UPDATE servicios
-            SET titulo = %s, descripcion = %s, precio_desde = %s, icono_nombre = %s
-            WHERE id = %s
-            """,
-            (
-                data["titulo"],
-                data["descripcion"],
-                data["precio_desde"],
-                data["icono_nombre"],
-                servicio_id,
-            ),
+    sets = ["titulo = %s", "descripcion = %s", "precio_desde = %s", "icono_nombre = %s"]
+    valores = [
+        data["titulo"],
+        data["descripcion"],
+        data["precio_desde"],
+        data["icono_nombre"],
+    ]
+    if data.get("orden") is not None:
+        sets.append("orden = %s")
+        valores.append(data["orden"])
+    valores.append(servicio_id)
+    with _conn() as conn:
+        conn.cursor().execute(
+            f"UPDATE servicios SET {', '.join(sets)} WHERE id = %s", valores
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def eliminar_servicio(servicio_id):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM servicios WHERE id = %s", (servicio_id,))
-        conn.commit()
-    finally:
-        conn.close()
+    with _conn() as conn:
+        conn.cursor().execute("DELETE FROM servicios WHERE id = %s", (servicio_id,))
 
 
 def crear_stack(data):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
+    with _conn() as conn:
+        conn.cursor().execute(
             """
             INSERT INTO stack_tecnologico (nombre, icono_url, orden)
             VALUES (%s, %s, %s)
             """,
-            (
-                data["nombre"],
-                data["icono_url"] or None,
-                int(data.get("orden") or 0),
-            ),
+            (data["nombre"], data["icono_url"] or None, data.get("orden") or 0),
         )
-        conn.commit()
-    finally:
-        conn.close()
 
 
 def eliminar_stack(stack_id):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM stack_tecnologico WHERE id = %s", (stack_id,))
-        conn.commit()
-    finally:
-        conn.close()
+    with _conn() as conn:
+        conn.cursor().execute("DELETE FROM stack_tecnologico WHERE id = %s", (stack_id,))
 
 
 def marcar_mensaje_leido(mensaje_id):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
+    with _conn() as conn:
+        conn.cursor().execute(
             "UPDATE mensajes_contacto SET leido = TRUE WHERE id = %s", (mensaje_id,)
         )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def crear_admin(nombre, email, password):
-    email_limpio = email.strip().lower()
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT id FROM usuarios_admin WHERE email = %s",
-            (email_limpio,),
-        )
-        if cursor.fetchone():
-            return None, "Ese correo ya está registrado."
-
-        password_hash = generate_password_hash(password)
-        cursor.execute(
-            """
-            INSERT INTO usuarios_admin (nombre, email, password_hash)
-            VALUES (%s, %s, %s)
-            """,
-            (nombre.strip(), email_limpio, password_hash),
-        )
-        conn.commit()
-
-        cursor.execute(
-            "SELECT id, nombre, email FROM usuarios_admin WHERE email = %s",
-            (email_limpio,),
-        )
-        row = cursor.fetchone()
-        columns = [col[0] for col in cursor.description]
-        user = {col: _normalizar_valor(val) for col, val in zip(columns, row)}
-        return user, None
-    finally:
-        conn.close()
-def crear_integrante(data):
-    conn = get_db_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            INSERT INTO integrantes
-                (nombre, rol, ubicacion, avatar_url, github_url, linkedin_url, orden)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                data["nombre"],
-                data["rol"],
-                data["ubicacion"],
-                data.get("avatar_url") or None,
-                data.get("github_url") or None,
-                data.get("linkedin_url") or None,
-                int(data.get("orden") or 0),
-            ),
-        )
-        conn.commit()
-    finally:
-        conn.close()

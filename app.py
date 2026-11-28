@@ -85,7 +85,7 @@ def guardar_imagen_subida(file_storage):
     nombre_unico = f"{uuid.uuid4().hex}.{ext}"
     ruta_fisica = os.path.join(app.config["UPLOAD_FOLDER"], nombre_unico)
     file_storage.save(ruta_fisica)
-    return f"/static/uploads/proyectos/{nombre_unico}"
+    return f"/uploads/proyectos/{nombre_unico}"
 
 
 def _extraer_urls_galeria(src, files_list):

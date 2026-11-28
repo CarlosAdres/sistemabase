@@ -5,9 +5,17 @@ import LoginPage from './pages/LoginPage'
 import AdminPage from './pages/AdminPage'
 
 const alt = { background: 'var(--surface)', borderBlock: '1px solid var(--line)' }
+const BASE = '/sistemabase'
+
+function stripBase(pathname) {
+  const p = pathname || '/'
+  if (p === BASE || p === `${BASE}/`) return '/'
+  if (p.startsWith(`${BASE}/`)) return p.slice(BASE.length) || '/'
+  return p
+}
 
 function getPath() {
-  const p = window.location.pathname || '/'
+  const p = stripBase(window.location.pathname)
   if (p === '/login' || p === '/admin') return p
   return '/'
 }
@@ -499,8 +507,9 @@ export default function App() {
 
   const navigate = useCallback((to) => {
     const target = to === '/login' || to === '/admin' ? to : '/'
-    if (window.location.pathname !== target) {
-      window.history.pushState({}, '', target)
+    const fullPath = target === '/' ? `${BASE}/` : `${BASE}${target}`
+    if (window.location.pathname !== fullPath) {
+      window.history.pushState({}, '', fullPath)
     }
     setRoute(target)
     window.scrollTo({ top: 0, behavior: 'auto' })

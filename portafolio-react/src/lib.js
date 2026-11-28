@@ -47,8 +47,13 @@ export const ini = (n) =>
     .join('')
     .toUpperCase()
 
+// X-Requested-With: protección CSRF (el backend la exige en todo POST/PUT/DELETE).
 export const api = (p, o = {}) =>
-  fetch(API + p, { ...o, credentials: 'include' }).then((r) =>
+  fetch(API + p, {
+    ...o,
+    headers: { 'X-Requested-With': 'fetch', ...(o.headers || {}) },
+    credentials: 'include',
+  }).then((r) =>
     r.json().catch(() => ({})).then((j) => ({ ...j, _s: r.status }))
   )
 

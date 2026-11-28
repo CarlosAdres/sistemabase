@@ -407,6 +407,48 @@ export default function Admin({ onNavigate, flash }) {
     }
   }
 
+  const handleEliminarIntegrante = async (integrante) => {
+    if (!window.confirm(`¿Eliminar a ${integrante.nombre || 'este integrante'} del equipo?`)) return
+    try {
+      const out = await post(`/admin/integrantes/${integrante.id}/eliminar`)
+      if (out._s >= 200 && out._s < 300 && out.ok !== false) {
+        notificar(out.mensaje || 'Integrante eliminado.')
+        await cargarPanel()
+      } else {
+        notificar(out.error || 'No se pudo eliminar el integrante.', true)
+      }
+    } catch {
+      notificar('No se pudo conectar con el servidor.', true)
+    }
+  }
+
+  const handleQuitarImagen = async (proyecto, url) => {
+    if (!window.confirm('¿Quitar esta imagen del proyecto?')) return
+    try {
+      const out = await post(`/admin/proyectos/${proyecto.id}/imagenes/eliminar`, { url })
+      if (out._s >= 200 && out._s < 300 && out.ok !== false) {
+        notificar(out.mensaje || 'Imagen quitada.')
+        setEditProy((prev) =>
+          prev && prev.id === proyecto.id
+            ? {
+                ...prev,
+                imagenes: (prev.imagenes || []).filter((u) => u !== url),
+                imagen_url:
+                  prev.imagen_url === url
+                    ? (prev.imagenes || []).find((u) => u !== url) || ''
+                    : prev.imagen_url,
+              }
+            : prev
+        )
+        await cargarPanel()
+      } else {
+        notificar(out.error || 'No se pudo quitar la imagen.', true)
+      }
+    } catch {
+      notificar('No se pudo conectar con el servidor.', true)
+    }
+  }
+
   const handleGuardarServicio = async (e) => {
     e.preventDefault()
     setAviso('')
@@ -795,6 +837,42 @@ export default function Admin({ onNavigate, flash }) {
                   onChange={(e) => setEditProy({ ...editProy, imagen_url: e.target.value })}
                 />
               </Field>
+              {editProy.id && Array.isArray(editProy.imagenes) && editProy.imagenes.length > 0 && (
+                <Field label="Imágenes actuales (toca ✕ para quitar)" spanFull>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    {editProy.imagenes.map((u) => (
+                      <div key={u} style={{ position: 'relative' }}>
+                        <img
+                          src={IM(u)}
+                          alt=""
+                          style={{ width: 96, height: 64, objectFit: 'cover', borderRadius: 8 }}
+                        />
+                        <button
+                          type="button"
+                          aria-label="Quitar imagen"
+                          onClick={() => handleQuitarImagen(editProy, u)}
+                          style={{
+                            position: 'absolute',
+                            top: -6,
+                            right: -6,
+                            width: 22,
+                            height: 22,
+                            borderRadius: '50%',
+                            border: 0,
+                            cursor: 'pointer',
+                            background: '#dc2626',
+                            color: '#fff',
+                            lineHeight: '22px',
+                            padding: 0,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </Field>
+              )}
               <Field label="Métrica destacada">
                 <input
                   style={ui.input}
@@ -1031,9 +1109,15 @@ export default function Admin({ onNavigate, flash }) {
                 <Field label="LinkedIn">
                   <input style={ui.input} name="linkedin_url" defaultValue={persona.linkedin_url || ''} />
                 </Field>
-                <div style={{ gridColumn: '1 / -1' }}>
+                <Field label="Orden">
+                  <input style={ui.input} type="number" name="orden" defaultValue={persona.orden ?? 0} />
+                </Field>
+                <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button type="submit" className="btn p">
                     Guardar integrante
+                  </button>
+                  <button type="button" className="btn" onClick={() => handleEliminarIntegrante(persona)}>
+                    Eliminar
                   </button>
                 </div>
               </form>

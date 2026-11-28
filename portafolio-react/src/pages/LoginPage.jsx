@@ -27,6 +27,7 @@ export default function LoginPage({ onNavigate, onSuccess }) {
     }
     if (reg) {
       payload.nombre = String(f.get('nombre') || '').trim()
+      payload.codigo = String(f.get('codigo') || '')
     }
 
     try {
@@ -56,7 +57,7 @@ export default function LoginPage({ onNavigate, onSuccess }) {
         </h1>
         <p className="lead" style={{ marginBottom: 20 }}>
           {reg
-            ? 'Registra una cuenta para administrar el portafolio.'
+            ? 'Necesitas el código de invitación del equipo para crear una cuenta.'
             : 'Inicia sesión para gestionar proyectos, equipo, configuración y mensajes.'}
         </p>
 
@@ -76,8 +77,15 @@ export default function LoginPage({ onNavigate, onSuccess }) {
             id="lp"
             name="password"
             type="password"
-            autoComplete="current-password"
+            autoComplete={reg ? 'new-password' : 'current-password'}
           />
+
+          {reg && (
+            <>
+              <label htmlFor="lc">Código de invitación</label>
+              <input id="lc" name="codigo" type="password" autoComplete="off" />
+            </>
+          )}
 
           <p className="err" role="alert">
             {err}

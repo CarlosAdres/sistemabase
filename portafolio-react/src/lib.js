@@ -1,9 +1,18 @@
 import { useEffect, useState } from 'react'
 
-export const API =
+const isLocalHost =
+  typeof location !== 'undefined' &&
+  (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+
+const DEFAULT_API = isLocalHost
+  ? `http://${location.hostname}:5000`
+  : 'https://sistemacentral-3je9.onrender.com'
+
+export const API = (
   window.API_BASE ??
   import.meta.env.VITE_API_URL ??
-  `http://${location.hostname || '127.0.0.1'}:5000`
+  DEFAULT_API
+).replace(/\/+$/, '')
 
 export const DEMO = {
   config: {

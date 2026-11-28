@@ -211,7 +211,7 @@ export default function Admin({ onNavigate, flash }) {
   const [configForm, setConfigForm] = useState({})
   const [editProy, setEditProy] = useState(null)
   const [archivoProy, setArchivoProy] = useState(null)
-  const [archivosGaleria, setArchivosGaleria] = useState([])
+  const [galeriaUrls, setGaleriaUrls] = useState('')
   const [archivosAvatares, setArchivosAvatares] = useState({})
   const [nuevoIntegrante, setNuevoIntegrante] = useState(estadoNuevoIntegranteInicial)
   const [archivoNuevoAvatar, setArchivoNuevoAvatar] = useState(null)
@@ -308,12 +308,7 @@ export default function Admin({ onNavigate, flash }) {
     } else if (editProy.imagen_url) {
       fd.append('imagen_url', editProy.imagen_url)
     }
-    archivosGaleria.forEach((file, idx) => {
-      if (idx === 0 && !archivoProy && !editProy.imagen_url) {
-        fd.append('imagen', file)
-      }
-      fd.append('imagenes', file)
-    })
+    if (galeriaUrls.trim()) fd.append('imagenes_extra', galeriaUrls)
 
     const url = editProy.id
       ? `/admin/proyectos/${editProy.id}/editar`
@@ -325,7 +320,7 @@ export default function Admin({ onNavigate, flash }) {
         notificar(out.mensaje || (editProy.id ? 'Proyecto actualizado.' : 'Proyecto creado.'))
         setEditProy(null)
         setArchivoProy(null)
-        setArchivosGaleria([])
+        setGaleriaUrls('')
         await cargarPanel()
       } else {
         notificar(out.error || 'No se pudo guardar el proyecto.', true)
@@ -764,7 +759,7 @@ export default function Admin({ onNavigate, flash }) {
                 className="btn p"
                 onClick={() => {
                   setArchivoProy(null)
-                  setArchivosGaleria([])
+                  setGaleriaUrls('')
                   setEditProy({
                     titulo: '',
                     descripcion: '',
@@ -812,31 +807,27 @@ export default function Admin({ onNavigate, flash }) {
                   onChange={(e) => setEditProy({ ...editProy, categoria: e.target.value })}
                 />
               </Field>
-              <Field label="Imagen principal (opcional si subes galería)">
+              <Field label="Imagen principal (enlace de Google Drive o URL)">
                 <input
                   style={ui.input}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setArchivoProy(e.target.files?.[0] || null)}
-                />
-              </Field>
-              <Field label="Galería para carrusel (varias imágenes)">
-                <input
-                  style={ui.input}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => setArchivosGaleria(Array.from(e.target.files || []))}
-                />
-              </Field>
-              <Field label="O URL / ruta de imagen">
-                <input
-                  style={ui.input}
-                  placeholder="https://... o /static/uploads/..."
+                  placeholder="https://drive.google.com/file/d/.../view"
                   value={editProy.imagen_url || ''}
                   onChange={(e) => setEditProy({ ...editProy, imagen_url: e.target.value })}
                 />
               </Field>
+              <Field label="Más imágenes para el carrusel (un enlace por línea)">
+                <textarea
+                  rows={3}
+                  style={ui.input}
+                  placeholder={'https://drive.google.com/file/d/.../view\nhttps://drive.google.com/file/d/.../view'}
+                  value={galeriaUrls}
+                  onChange={(e) => setGaleriaUrls(e.target.value)}
+                />
+              </Field>
+              <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: 13, opacity: 0.75 }}>
+                En Drive: clic derecho en la imagen → Compartir → «Cualquier persona con el enlace»
+                → Copiar enlace. Pega el enlace tal cual; se convierte solo.
+              </p>
               {editProy.id && Array.isArray(editProy.imagenes) && editProy.imagenes.length > 0 && (
                 <Field label="Imágenes actuales (toca ✕ para quitar)" spanFull>
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -926,7 +917,7 @@ export default function Admin({ onNavigate, flash }) {
                   onClick={() => {
                     setEditProy(null)
                     setArchivoProy(null)
-                    setArchivosGaleria([])
+                    setGaleriaUrls('')
                   }}
                 >
                   Cancelar
@@ -964,7 +955,7 @@ export default function Admin({ onNavigate, flash }) {
                     className="btn"
                     onClick={() => {
                       setArchivoProy(null)
-                      setArchivosGaleria([])
+                      setGaleriaUrls('')
                       setEditProy({ ...p })
                     }}
                   >
@@ -1020,18 +1011,10 @@ export default function Admin({ onNavigate, flash }) {
                 onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, ubicacion: e.target.value })}
               />
             </Field>
-            <Field label="Avatar (archivo)">
+            <Field label="Avatar (enlace de Google Drive o URL)">
               <input
                 style={ui.input}
-                type="file"
-                accept="image/*"
-                onChange={(e) => setArchivoNuevoAvatar(e.target.files?.[0] || null)}
-              />
-            </Field>
-            <Field label="O URL de avatar">
-              <input
-                style={ui.input}
-                placeholder="https://..."
+                placeholder="https://drive.google.com/file/d/.../view"
                 value={nuevoIntegrante.avatar_url}
                 onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, avatar_url: e.target.value })}
               />
@@ -1090,18 +1073,8 @@ export default function Admin({ onNavigate, flash }) {
                 <Field label="Ubicación">
                   <input style={ui.input} name="ubicacion" defaultValue={persona.ubicacion || ''} />
                 </Field>
-                <Field label="Avatar (imagen)">
-                  <input
-                    style={ui.input}
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) =>
-                      setArchivosAvatares((prev) => ({
-                        ...prev,
-                        [persona.id]: e.target.files?.[0] || null,
-                      }))
-                    }
-                  />
+                <Field label="Avatar (enlace de Google Drive o URL)">
+                  <input style={ui.input} name="avatar_url" defaultValue={persona.avatar_url || ''} />
                 </Field>
                 <Field label="GitHub">
                   <input style={ui.input} name="github_url" defaultValue={persona.github_url || ''} />

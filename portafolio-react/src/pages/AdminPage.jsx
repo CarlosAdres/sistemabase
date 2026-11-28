@@ -185,6 +185,24 @@ function Field({ label, spanFull = false, children }) {
   )
 }
 
+const estadoNuevoIntegranteInicial = {
+  nombre: '',
+  rol: '',
+  ubicacion: '',
+  avatar_url: '',
+  github_url: '',
+  linkedin_url: '',
+  orden: 0,
+}
+
+const estadoServicioInicial = {
+  id: '',
+  titulo: '',
+  descripcion: '',
+  precio_desde: '',
+  icono_nombre: '🧩',
+}
+
 export default function Admin({ onNavigate, flash }) {
   const [datos, setDatos] = useState(null)
   const [tab, setTab] = useState('config')
@@ -195,13 +213,9 @@ export default function Admin({ onNavigate, flash }) {
   const [archivoProy, setArchivoProy] = useState(null)
   const [archivosGaleria, setArchivosGaleria] = useState([])
   const [archivosAvatares, setArchivosAvatares] = useState({})
-  const [servicioForm, setServicioForm] = useState({
-    id: '',
-    titulo: '',
-    descripcion: '',
-    precio_desde: '',
-    icono_nombre: '🧩',
-  })
+  const [nuevoIntegrante, setNuevoIntegrante] = useState(estadoNuevoIntegranteInicial)
+  const [archivoNuevoAvatar, setArchivoNuevoAvatar] = useState(null)
+  const [servicioForm, setServicioForm] = useState(estadoServicioInicial)
   const [stackForm, setStackForm] = useState({
     nombre: '',
     icono_url: '',
@@ -336,6 +350,38 @@ export default function Admin({ onNavigate, flash }) {
     }
   }
 
+  const handleCrearIntegrante = async (e) => {
+    e.preventDefault()
+    setAviso('')
+    const fd = new FormData()
+    fd.append('nombre', nuevoIntegrante.nombre || '')
+    fd.append('rol', nuevoIntegrante.rol || '')
+    fd.append('ubicacion', nuevoIntegrante.ubicacion || '')
+    fd.append('github_url', nuevoIntegrante.github_url || '')
+    fd.append('linkedin_url', nuevoIntegrante.linkedin_url || '')
+    fd.append('orden', String(nuevoIntegrante.orden ?? 0))
+
+    if (archivoNuevoAvatar) {
+      fd.append('avatar', archivoNuevoAvatar)
+    } else if (nuevoIntegrante.avatar_url) {
+      fd.append('avatar_url', nuevoIntegrante.avatar_url.trim())
+    }
+
+    try {
+      const out = await postF('/admin/integrantes/crear', fd)
+      if (out._s >= 200 && out._s < 300 && out.ok !== false) {
+        notificar(out.mensaje || 'Integrante agregado correctamente.')
+        setNuevoIntegrante(estadoNuevoIntegranteInicial)
+        setArchivoNuevoAvatar(null)
+        await cargarPanel()
+      } else {
+        notificar(out.error || 'No se pudo agregar el integrante.', true)
+      }
+    } catch {
+      notificar('No se pudo conectar con el servidor.', true)
+    }
+  }
+
   const handleGuardarIntegrante = async (e, integrante) => {
     e.preventDefault()
     setAviso('')
@@ -371,7 +417,7 @@ export default function Admin({ onNavigate, flash }) {
       const out = await post(url, servicioForm)
       if (out._s >= 200 && out._s < 300 && out.ok !== false) {
         notificar(out.mensaje || 'Servicio guardado.')
-        setServicioForm({ id: '', titulo: '', descripcion: '', precio_desde: '', icono_nombre: '🧩' })
+        setServicioForm(estadoServicioInicial)
         await cargarPanel()
       } else {
         notificar(out.error || 'No se pudo guardar el servicio.', true)
@@ -744,7 +790,7 @@ export default function Admin({ onNavigate, flash }) {
               <Field label="O URL / ruta de imagen">
                 <input
                   style={ui.input}
-                  placeholder="/static/uploads/..."
+                  placeholder="https://... o /static/uploads/..."
                   value={editProy.imagen_url || ''}
                   onChange={(e) => setEditProy({ ...editProy, imagen_url: e.target.value })}
                 />
@@ -859,6 +905,90 @@ export default function Admin({ onNavigate, flash }) {
 
       {tab === 'equipo' && (
         <section style={ui.panel}>
+          <h3 style={{ marginTop: 0, marginBottom: 16 }}>Agregar nuevo integrante</h3>
+          <form
+            onSubmit={handleCrearIntegrante}
+            style={{
+              ...ui.formGrid,
+              padding: 18,
+              borderRadius: 12,
+              background: 'rgba(2, 6, 23, 0.45)',
+              border: '1px solid rgba(148, 163, 184, 0.2)',
+              marginBottom: 24,
+            }}
+          >
+            <Field label="Nombre *">
+              <input
+                style={ui.input}
+                placeholder="Nombre del colaborador"
+                value={nuevoIntegrante.nombre}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, nombre: e.target.value })}
+                required
+              />
+            </Field>
+            <Field label="Rol">
+              <input
+                style={ui.input}
+                placeholder="Ej. Frontend / Backend Dev"
+                value={nuevoIntegrante.rol}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, rol: e.target.value })}
+              />
+            </Field>
+            <Field label="Ubicación">
+              <input
+                style={ui.input}
+                placeholder="Ej. La Paz, Bolivia"
+                value={nuevoIntegrante.ubicacion}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, ubicacion: e.target.value })}
+              />
+            </Field>
+            <Field label="Avatar (archivo)">
+              <input
+                style={ui.input}
+                type="file"
+                accept="image/*"
+                onChange={(e) => setArchivoNuevoAvatar(e.target.files?.[0] || null)}
+              />
+            </Field>
+            <Field label="O URL de avatar">
+              <input
+                style={ui.input}
+                placeholder="https://..."
+                value={nuevoIntegrante.avatar_url}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, avatar_url: e.target.value })}
+              />
+            </Field>
+            <Field label="Orden">
+              <input
+                style={ui.input}
+                type="number"
+                value={nuevoIntegrante.orden}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, orden: e.target.value })}
+              />
+            </Field>
+            <Field label="GitHub">
+              <input
+                style={ui.input}
+                placeholder="https://github.com/..."
+                value={nuevoIntegrante.github_url}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, github_url: e.target.value })}
+              />
+            </Field>
+            <Field label="LinkedIn">
+              <input
+                style={ui.input}
+                placeholder="https://linkedin.com/in/..."
+                value={nuevoIntegrante.linkedin_url}
+                onChange={(e) => setNuevoIntegrante({ ...nuevoIntegrante, linkedin_url: e.target.value })}
+              />
+            </Field>
+            <div style={{ gridColumn: '1 / -1' }}>
+              <button type="submit" className="btn p">
+                Agregar integrante
+              </button>
+            </div>
+          </form>
+
           <h3 style={{ marginTop: 0, marginBottom: 16 }}>Integrantes del equipo</h3>
           <div style={{ display: 'grid', gap: 16 }}>
             {integrantes.map((persona) => (
@@ -940,21 +1070,22 @@ export default function Admin({ onNavigate, flash }) {
             <Field label="Precio desde">
               <input
                 style={ui.input}
-                placeholder="Ej. 350 o $350"
+                placeholder="Ej. $250 o Bs. 1800"
                 value={servicioForm.precio_desde}
                 onChange={(e) => setServicioForm({ ...servicioForm, precio_desde: e.target.value })}
               />
             </Field>
-            <Field label="Ícono o emoji">
+            <Field label="Ícono / emoji">
               <input
                 style={ui.input}
-                placeholder="Ej. 🌐, ⚙️, 🧩"
+                placeholder="🧩"
                 value={servicioForm.icono_nombre}
                 onChange={(e) => setServicioForm({ ...servicioForm, icono_nombre: e.target.value })}
               />
             </Field>
-            <Field label="Descripción">
-              <input
+            <Field label="Descripción" spanFull>
+              <textarea
+                rows={2}
                 style={ui.input}
                 placeholder="Qué incluye este servicio"
                 value={servicioForm.descripcion}
@@ -969,9 +1100,7 @@ export default function Admin({ onNavigate, flash }) {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() =>
-                    setServicioForm({ id: '', titulo: '', descripcion: '', precio_desde: '', icono_nombre: '🧩' })
-                  }
+                  onClick={() => setServicioForm(estadoServicioInicial)}
                 >
                   Cancelar edición
                 </button>
@@ -984,8 +1113,9 @@ export default function Admin({ onNavigate, flash }) {
               <div key={s.id} style={ui.itemCard}>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <strong>{s.icono_nombre} {s.titulo}</strong>
-                    {s.precio_desde && <span style={ui.badge(true)}>Desde {s.precio_desde}</span>}
+                    <span>{s.icono_nombre || '🧩'}</span>
+                    <strong>{s.titulo}</strong>
+                    {s.precio_desde && <span style={ui.badge(true)}>{s.precio_desde}</span>}
                   </div>
                   <div style={{ fontSize: 13, opacity: 0.8, marginTop: 4 }}>{s.descripcion}</div>
                 </div>
@@ -1011,6 +1141,7 @@ export default function Admin({ onNavigate, flash }) {
                 </div>
               </div>
             ))}
+            {!servicios.length && <p style={{ opacity: 0.75, margin: 0 }}>No hay servicios registrados todavía.</p>}
           </div>
         </section>
       )}
@@ -1026,13 +1157,13 @@ export default function Admin({ onNavigate, flash }) {
               borderRadius: 12,
               background: 'rgba(2, 6, 23, 0.45)',
               border: '1px solid rgba(148, 163, 184, 0.2)',
-              marginBottom: 20,
+              marginBottom: 22,
             }}
           >
-            <Field label="Nombre de tecnología *">
+            <Field label="Tecnología *">
               <input
                 style={ui.input}
-                placeholder="Ej. React, Python, SQL Server"
+                placeholder="Ej. React, Flask, PostgreSQL"
                 value={stackForm.nombre}
                 onChange={(e) => setStackForm({ ...stackForm, nombre: e.target.value })}
                 required
@@ -1053,67 +1184,53 @@ export default function Admin({ onNavigate, flash }) {
             </div>
           </form>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            {stack.map((item, idx) => (
-              <div
-                key={item.id ?? idx}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  background: 'rgba(2, 6, 23, 0.45)',
-                  border: '1px solid rgba(148, 163, 184, 0.2)',
-                }}
-              >
-                <span style={{ fontWeight: 500 }}>{item.nombre}</span>
-                {item.id && (
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ padding: '2px 8px' }}
-                    onClick={() => handleEliminarStack(item.id)}
-                  >
-                    ×
-                  </button>
-                )}
+          <div style={{ display: 'grid', gap: 12 }}>
+            {stack.map((item) => (
+              <div key={item.id} style={ui.itemCard}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  {item.icono_url && (
+                    <img
+                      src={IM(item.icono_url)}
+                      alt={item.nombre}
+                      style={{ width: 28, height: 28, objectFit: 'contain' }}
+                    />
+                  )}
+                  <strong>{item.nombre}</strong>
+                </div>
+                <button type="button" className="btn" onClick={() => handleEliminarStack(item.id)}>
+                  Eliminar
+                </button>
               </div>
             ))}
+            {!stack.length && <p style={{ opacity: 0.75, margin: 0 }}>No hay tecnologías registradas todavía.</p>}
           </div>
         </section>
       )}
 
       {tab === 'mensajes' && (
         <section style={ui.panel}>
-          <h3 style={{ marginTop: 0, marginBottom: 16 }}>Mensajes recibidos ({mensajes.length})</h3>
+          <h3 style={{ marginTop: 0, marginBottom: 16 }}>Mensajes de contacto</h3>
           <div style={{ display: 'grid', gap: 12 }}>
-            {mensajes.map((msg) => (
-              <div
-                key={msg.id}
-                style={{
-                  ...ui.itemCard,
-                  alignItems: 'flex-start',
-                  opacity: msg.leido ? 0.68 : 1,
-                }}
-              >
+            {mensajes.map((m) => (
+              <div key={m.id} style={ui.itemCard}>
                 <div style={{ flex: '1 1 320px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <strong>{msg.nombre}</strong>
-                    <span style={{ fontSize: 13, opacity: 0.75 }}>({msg.email})</span>
-                    <span style={ui.badge(!msg.leido)}>{msg.leido ? 'Leído' : 'Nuevo'}</span>
-                    <span style={ui.badge(false)}>{msg.tipo_proyecto || 'General'}</span>
+                    <strong>{m.nombre}</strong>
+                    <span style={{ fontSize: 13, opacity: 0.8 }}>{m.email}</span>
+                    {m.tipo_proyecto && <span style={ui.badge(true)}>{m.tipo_proyecto}</span>}
+                    <span style={ui.badge(false)}>{m.leido ? 'Leído' : 'Sin leer'}</span>
                   </div>
-                  <p style={{ margin: '8px 0 0', lineHeight: 1.5 }}>{msg.mensaje}</p>
+                  {m.telefono && <div style={{ fontSize: 12, opacity: 0.75, marginTop: 2 }}>Tel: {m.telefono}</div>}
+                  <p style={{ margin: '8px 0 0', fontSize: 14 }}>{m.mensaje}</p>
                 </div>
-                {!msg.leido && (
-                  <button type="button" className="btn p" onClick={() => handleMarcarLeido(msg.id)}>
-                    Marcar como leído
+                {!m.leido && (
+                  <button type="button" className="btn p" onClick={() => handleMarcarLeido(m.id)}>
+                    Marcar leído
                   </button>
                 )}
               </div>
             ))}
-            {!mensajes.length && <p style={{ opacity: 0.75, margin: 0 }}>No hay mensajes recibidos todavía.</p>}
+            {!mensajes.length && <p style={{ opacity: 0.75, margin: 0 }}>No hay mensajes todavía.</p>}
           </div>
         </section>
       )}

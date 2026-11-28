@@ -541,3 +541,26 @@ def crear_admin(nombre, email, password):
         return user, None
     finally:
         conn.close()
+def crear_integrante(data):
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO integrantes
+                (nombre, rol, ubicacion, avatar_url, github_url, linkedin_url, orden)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                data["nombre"],
+                data["rol"],
+                data["ubicacion"],
+                data.get("avatar_url") or None,
+                data.get("github_url") or None,
+                data.get("linkedin_url") or None,
+                int(data.get("orden") or 0),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()

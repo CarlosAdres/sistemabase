@@ -23,6 +23,7 @@ from db import (
     agregar_imagenes_proyecto,
     autenticar_admin,
     crear_admin,
+    crear_integrante,
     crear_proyecto,
     crear_servicio,
     crear_stack,
@@ -531,6 +532,32 @@ def admin_eliminar_stack(stack_id):
 def admin_marcar_leido(mensaje_id):
     marcar_mensaje_leido(mensaje_id)
     return jsonify({"ok": True, "mensaje": "Mensaje marcado como leído."}), 200
+
+
+@app.route("/admin/integrantes/crear", methods=["POST"])
+@login_required_api
+def admin_crear_integrante():
+    src = _payload()
+    nombre = str(src.get("nombre", "")).strip()
+    if not nombre:
+        return jsonify({"ok": False, "error": "Indica el nombre del integrante."}), 400
+
+    avatar_url = guardar_imagen_subida(request.files.get("avatar"))
+    if not avatar_url and src.get("avatar_url"):
+        avatar_url = str(src.get("avatar_url")).strip()
+
+    crear_integrante(
+        {
+            "nombre": nombre,
+            "rol": str(src.get("rol", "")).strip(),
+            "ubicacion": str(src.get("ubicacion", "")).strip(),
+            "avatar_url": avatar_url,
+            "github_url": str(src.get("github_url", "")).strip(),
+            "linkedin_url": str(src.get("linkedin_url", "")).strip(),
+            "orden": src.get("orden", 0),
+        }
+    )
+    return jsonify({"ok": True, "mensaje": "Integrante agregado correctamente."}), 201
 
 
 if __name__ == "__main__":
